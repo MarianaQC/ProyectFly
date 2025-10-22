@@ -1,0 +1,270 @@
+¡Perfecto! Vamos a **desglosar TODO el código** que ya tienes funcionando, **línea por línea**, para que entiendas **qué hace cada parte**, **por qué se usa** y **cómo se conecta con el resto**.
+
+---
+
+## 📘 ÍNDICE DE EXPLICACIÓN
+1. **Modelos (`Vuelos`, `Pasajeros`, `Reservas`, `HistorialTickets`)**
+2. **DbContext (`AppDbContext`)**
+3. **Servicios (`VueloService`, `PasajeroService`, `ReservaService`)**
+4. **Utilidades (`GeneradorTicket`)**
+5. **Program.cs (menú principal y métodos auxiliares)**
+
+---
+
+## 1. 📦 MODELOS (ENTIDADES)
+
+### ✅ `Vuelos.cs`
+```csharp
+public class Vuelos
+{
+    [Key] public int Id { get; set; }
+
+    [Required, MaxLength(10)]
+    public string Codigo { get; set; } = string.Empty;
+
+    public string Origen { get; set; } = string.Empty;
+    public string Destino { get; set; } = string.Empty;
+    public DateTime Salida { get; set; }
+    public DateTime Llegada { get; set; }
+    public int Total_Sillas { get; set; }
+    public int Sillas_Disponibles { get; set; }
+    public EstadoVuelo Estado { get; set; } = EstadoVuelo.Programado;
+
+    public ICollection<Reservas> Reservas { get; set; } = new List<Reservas>();
+}
+```
+
+| Campo | ¿Para qué sirve? |
+|-------|------------------|
+| `Id` | Clave primaria (única) de cada vuelo. |
+| `Codigo` | Código único del vuelo (ej: ST-045). |
+| `Origen / Destino` | Ciudades de salida y llegada. |
+| `Salida / Llegada` | Fecha y hora del vuelo. |
+| `Total_Sillas` | Capacidad total del avión. |
+| `Sillas_Disponibles` | Asientos que aún no han sido reservados. |
+| `Estado` | Enum: `Programado`, `EnVuelo`, `Finalizado`, `Cancelado`. |
+| `Reservas` | Lista de todas las reservas hechas en este vuelo (relación 1-N). |
+
+---
+
+### ✅ `Pasajeros.cs`
+```csharp
+public class Pasajeros
+{
+    [Key] public int Id { get; set; }
+
+    [Required, MaxLength(20)]
+    public string Documento { get; set; } = string.Empty;
+
+    public string Nombre_Completo { get; set; } = string.Empty;
+    public string Telefono { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+
+    public ICollection<Reservas> Reservas { get; set; } = new List<Reservas>();
+}
+```
+
+| Campo | ¿Para qué sirve? |
+|-------|------------------|
+| `Documento` | Único por pasajero (validación de negocio). |
+| `Nombre_Completo` | Nombre y apellidos. |
+| `Telefono / Email` | Contacto. |
+| `Reservas` | Todas las reservas que ha hecho este pasajero. |
+
+---
+
+### ✅ `Reservas.cs`
+```csharp
+public class Reservas
+{
+    [Key] public int Id { get; set; }
+
+    public int PasajeroId { get; set; }
+    public Pasajeros Pasajero { get; set; } = null!;
+
+    public int VueloId { get; set; }
+    public Vuelos Vuelo { get; set; } = null!;
+
+    public string Silla { get; set; } = string.Empty;
+    public EstadoReserva Estado { get; set; } = EstadoReserva.Activa;
+    public DateTime Fecha_Reservacion { get; set; } = DateTime.Now;
+    public string Codigo_Reserva { get; set; } = string.Empty;
+}
+```
+
+| Campo | ¿Para qué sirve? |
+|-------|------------------|
+| `PasajeroId / VueloId` | Claves foráneas (FK) a `Pasajeros` y `Vuelos`. |
+| `Pasajero / Vuelo` | Propiedades de navegación: permite acceder a los datos del pasajero y vuelo directamente. |
+| `Silla` | Asiento asignado (ej: 12A). |
+| `Estado` | Enum: `Activa`, `Cancelada`, `Completada`. |
+| `Codigo_Reserva` | Código corto único que se le entrega al cliente (ej: 8F2A9C). |
+
+---
+
+### ✅ `HistorialTickets.cs`
+```csharp
+public class HistorialTickets
+{
+    public int Id { get; set; }
+    public int ReservaId { get; set; }
+    public DateTime Fecha_Compra { get; set; }
+    public string Estado { get; set; } = "Generado";
+    public string? ErrorMessage { get; set; }
+    public string RutaPdf { get; set; } = string.Empty;
+}
+```
+
+| Campo | ¿Para qué sirve? |
+|-------|------------------|
+| `ReservaId` | A qué reserva pertenece este ticket. |
+| `Estado` | "Generado" o "Error". |
+| `RutaPdf` | Nombre del archivo PDF creado. |
+| `ErrorMessage` | Si falló, qué pasó. |
+
+---
+
+## 2. 🧠 DbContext (`AppDbContext.cs`)
+
+```csharp
+protected override void OnModelCreating(ModelBuilder b)
+{
+    // Índices únicos
+    b.Entity<Vuelos>().HasIndex(v => v.Codigo).IsUnique();
+    b.Entity<Pasajeros>().HasIndex(p => p.Documento).IsUnique();
+
+    // Relaciones
+    b.Entity<Reservas>()
+      .HasOne(r => r.Pasajero)
+      .WithMany(p => p.Reservas)
+      .HasForeignKey(r => r.PasajeroId)
+      .OnDelete(DeleteBehavior.Cascade);
+}
+```
+
+| ¿Qué hace? |
+|------------|
+| Evita duplicados de `Codigo` y `Documento`. |
+| Configura las **relaciones 1-N** entre tablas. |
+| `OnDelete(DeleteBehavior.Cascade)`: si se borra un vuelo o pasajero, se borran sus reservas automáticamente. |
+
+---
+
+## 3. 🔧 SERVICIOS (CAPA DE NEGOCIO)
+
+### ✅ `VueloService.cs`
+```csharp
+public void Alta(Vuelos v)
+{
+    if (_ctx.Vuelo.Any(x => x.Codigo == v.Codigo))
+        throw new Exception("Código de vuelo duplicado.");
+    _ctx.Vuelo.Add(v);
+    _ctx.SaveChanges();
+}
+```
+
+| Método | ¿Qué hace? |
+|--------|------------|
+| `Alta` | Valida que el código no exista → guarda. |
+| `Listar` | Devuelve lista con reservas incluidas (para ver asientos vendidos). |
+| `CambiarEstado` | Actualiza el enum `EstadoVuelo`. |
+
+---
+
+### ✅ `ReservaService.cs` – parte clave
+```csharp
+if (_ctx.Reserva.Any(r => r.PasajeroId == pas.Id && r.VueloId == vuelo.Id && r.Estado == EstadoReserva.Activa))
+    throw new Exception("Ya existe una reserva activa para este vuelo.");
+```
+
+| Validación | ¿Por qué? |
+|------------|-----------|
+| ≤ 30 días | Regla de negocio. |
+| `Sillas_Disponibles > 0` | No sobre-vender. |
+| 1 reserva activa por pasajero/vuelo | Evita duplicados. |
+| Al cancelar: `Estado = Cancelada` y `Sillas_Disponibles++` | Libera el asiento. |
+
+---
+
+## 4. 📄 `GeneradorTicket.cs` (QuestPDF)
+```csharp
+Document.Create(container =>
+{
+    container.Page(page =>
+    {
+        page.Size(PageSizes.A6);
+        page.Margin(1, Unit.Centimetre);
+        page.Header().Text("SKYTRAVEL - TICKET DE VUELO").Bold().FontSize(14);
+        page.Content().Column(col =>
+        {
+            col.Item().Text($"Pasajero: {p.Nombre_Completo}");
+            col.Item().Text($"Vuelo: {v.Codigo}");
+            col.Item().Text($"Asiento: {res.Silla}");
+            col.Item().Text($"Código de Reserva: {res.Codigo_Reserva}");
+        });
+    });
+}).GeneratePdf(archivo);
+```
+
+| Detalle | ¿Qué hace? |
+|---------|------------|
+| `PageSizes.A6` | Ticket pequeño (como boarding pass). |
+| `Column` | Apila los datos verticalmente. |
+| `GeneratePdf(archivo)` | Crea el archivo físico. |
+
+---
+
+## 5. 🖥️ `Program.cs` – menú y flujo
+
+### ✅ Métodos auxiliares
+```csharp
+static Vuelos LeerVueloDesdeConsola()
+{
+    Console.Write("Código: ");
+    var c = Console.ReadLine()!;
+    ...
+    return new Vuelos { ... };
+}
+```
+
+| ¿Por qué están arriba de `Main`? | Para que el compilador los vea antes de usarlos en el `switch`. |
+
+### ✅ Bucle principal
+```csharp
+while (true)
+{
+    Console.Clear();
+    Console.WriteLine("=== SKYTRAVEL ===");
+    ...
+    switch (op)
+    {
+        case "1":
+            var v = LeerVueloDesdeConsola();
+            vueloSrv.Alta(v);
+            break;
+        ...
+    }
+}
+```
+
+| Detalle | ¿Qué hace? |
+|---------|------------|
+| `Console.Clear()` | Limpia la pantalla para mejor UX. |
+| `try/catch` | Captura errores y los muestra amigables. |
+| `Console.ReadKey()` | Pausa para que el usuario lea antes de continuar. |
+
+---
+
+## ✅ RESUMEN VISUAL DEL FLUJO
+
+```
+Usuario → Program.cs → Servicio → DbContext → Base de datos
+   ↓
+Servicio valida reglas → OK → Guarda cambios
+   ↓
+Genera ticket → QuestPDF → Archivo PDF + HistorialTickets
+```
+
+---
+
+¿Quieres que te haga un **mapa mental o diagrama visual** de esto mismo para imprimirlo?

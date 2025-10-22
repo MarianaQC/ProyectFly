@@ -1,0 +1,24 @@
+Migración + dependencias
+Agrega el paquete de herramientas si no lo tienes:
+bash
+Copy
+dotnet add package Microsoft.EntityFrameworkCore.Tools
+Crea y aplica migración:
+bash
+Copy
+dotnet ef migrations add Inicial --project . --startup-project .
+dotnet ef database update
+Prueba rápida (5 min)
+dotnet run
+Menú 1 → alta vuelo ST-100 Bogotá-Medellín …
+Menú 4 → alta pasajero 1020110313 Mariana …
+Menú 6 → reserva 1020110313  ST-100
+Menú 8 → generar ticket → se crea PDF y registro en HistorialTickets.
+Entregables finales
+[x] Repo GitHub público → sube todo.
+[x] ZIP: dotnet clean y comprimir sin bin/obj.
+[x] Diagramas: usa https://app.diagrams.net
+Clases: 4 entidades + enums.
+Casos de uso: Administrador (CRUD vuelos) – Pasajero (alta, reservar, cancelar, ticket).
+[x] README.md (ya lo tienes, solo añade las capturas).
+¡Con esto tu proyecto cumple todos los criterios de aceptación!
